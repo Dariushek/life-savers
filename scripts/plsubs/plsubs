@@ -1,0 +1,124 @@
+#!/usr/bin/env bash
+# Download Polish subtitles and sync them to the video.
+# Usage: plsubs [-f] [file-or-dir ...]   (default: current directory)
+# Writes <video>.srt next to each video. Skips videos that already have one
+# or that have an embedded Polish track; -f downloads anyway.
+set -uo pipefail
+
+FORCE=0
+if [[ ${1:-} == -f ]]; then
+    FORCE=1
+    shift
+fi
+
+VENV="${XDG_DATA_HOME:-$HOME/.local/share}/plsubs/venv"
+
+for cmd in ffmpeg ffprobe python; do
+    command -v "$cmd" >/dev/null || { echo "missing: $cmd" >&2; exit 1; }
+done
+
+if [[ ! -x $VENV/bin/ffsubsync ]]; then
+    echo "Installing subliminal and ffsubsync into $VENV"
+    python -m venv "$VENV" &&
+        "$VENV/bin/pip" -q install subliminal ffsubsync setuptools || exit 1
+fi
+
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+
+process() {
+    local video=$1 out="${1%.*}.srt" work sub ref idx off=0
+    echo "== $(basename "$video")"
+
+    if [[ -e $out ]]; then
+        echo "exists, skipping"
+        return 0
+    fi
+
+    local emb
+    emb=$(ffprobe -v error -select_streams s -show_entries stream=index:stream_tags=language,title \
+        -of csv=p=0 "$video" | grep -E ',(pol|pl)(,|$)')
+    if [[ -n $emb ]]; then
+        echo "embedded Polish subtitles: stream ${emb//$'\n'/, stream }"
+        if ((!FORCE)); then
+            echo "skipping, use -f to download anyway"
+            return 0
+        fi
+    fi
+
+    work=$(mktemp -d -p "$TMP")
+    # Without a title or hash match the score never exceeds 50%.
+    "$VENV/bin/subliminal" download -f -m 51 -l pl -d "$work" "$video" 2>&1 | tail -n 2
+    sub=$(find "$work" -type f \( -name '*.srt' -o -name '*.sub' -o -name '*.mpl' -o -name '*.txt' -o -name '*.ass' -o -name '*.ssa' -o -name '*.vtt' \) -print -quit)
+    if [[ -z $sub ]]; then
+        echo "no Polish subtitles found" >&2
+        return 1
+    fi
+    # Normalize other formats, e.g. frame-based MicroDVD, to SRT.
+    if [[ $sub != *.srt ]]; then
+        ffmpeg -v error -y -sub_charenc UTF-8 -i "$sub" "$work/conv.srt" </dev/null || {
+            echo "convert failed: $sub" >&2
+            return 1
+        }
+        sub=$work/conv.srt
+    fi
+
+    # Text English track is the most reliable reference. Otherwise sync to the audio.
+    # Forced tracks have too few lines to sync against.
+    # Given the video itself, ffsubsync would pick any embedded subtitles over the audio.
+    ref=$video
+    ffmpeg -v error -y -i "$video" -map 0:a:0 -ac 1 -ar 16000 "$work/audio.wav" </dev/null 2>/dev/null &&
+        ref=$work/audio.wav
+    idx=$(ffprobe -v error -select_streams s \
+        -show_entries stream=index:stream_disposition=forced:stream_tags=language,title \
+        -of compact=p=0 "$video" | grep -F 'tag:language=eng' |
+        grep -viE 'disposition:forced=1|tag:title=.*forced' | head -n 1 | sed -E 's/^index=([0-9]+).*/\1/')
+    if [[ -n $idx ]] && ffmpeg -v error -y -i "$video" -map "0:$idx" "$work/ref.srt" </dev/null 2>/dev/null; then
+        # The embedded track can itself be out of sync, so check it against the audio.
+        if [[ $ref == *.wav ]]; then
+            off=$("$VENV/bin/ffsubsync" "$ref" -i "$work/ref.srt" -o "$work/ref-fixed.srt" --no-fix-framerate 2>&1 |
+                sed -nE 's/.*offset seconds: (-?[0-9.]+).*/\1/p')
+        fi
+        ref=$work/ref.srt
+        # Smaller offsets are within the error of audio sync.
+        if [[ -s $work/ref-fixed.srt ]] && awk -v o="$off" 'BEGIN { exit !(o >= 0.5 || o <= -0.5) }'; then
+            echo "embedded English subtitles are out of sync with the audio, corrected by $off s"
+            ref=$work/ref-fixed.srt
+        fi
+    fi
+
+    if ! "$VENV/bin/ffsubsync" "$ref" -i "$sub" -o "$work/synced.srt" 2>&1 |
+        grep -E 'offset seconds|framerate scale'; then
+        echo "sync failed" >&2
+        return 1
+    fi
+    if [[ ! -s $work/synced.srt ]]; then
+        echo "sync failed" >&2
+        return 1
+    fi
+
+    # A bad sync pushes lines before 0:00, where ffsubsync drops them.
+    if (($(grep -c -e '-->' "$work/synced.srt") * 10 < $(grep -c -e '-->' "$sub") * 9)); then
+        echo "sync failed: too many lines lost" >&2
+        return 1
+    fi
+
+    cp -n "$work/synced.srt" "$out" && echo "saved: $out"
+}
+
+(($#)) || set -- .
+
+status=0
+for arg in "$@"; do
+    if [[ -d $arg ]]; then
+        while IFS= read -r -d '' video; do
+            process "$video" || status=1
+        done < <(find -L "$arg" -type f \( -iname '*.mkv' -o -iname '*.mp4' -o -iname '*.avi' \) -print0 | sort -z)
+    elif [[ -f $arg ]]; then
+        process "$arg" || status=1
+    else
+        echo "not found: $arg" >&2
+        status=1
+    fi
+done
+exit $status

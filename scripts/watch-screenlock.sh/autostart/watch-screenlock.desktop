@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Watch Screen Lock
+Exec=@BIN@/watch-screenlock.sh
+Hidden=false
+X-KDE-autostart-after=panel

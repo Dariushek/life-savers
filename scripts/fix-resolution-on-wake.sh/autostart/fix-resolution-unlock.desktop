@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Fix Resolution on Unlock
+Exec=@BIN@/fix-resolution-on-wake.sh
+Hidden=false
+X-KDE-autostart-after=panel
+X-KDE-autostart-phase=2

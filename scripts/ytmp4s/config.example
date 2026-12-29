@@ -1,0 +1,4 @@
+# File with the links to download, relative to the current folder unless absolute
+LINKS_FILE=links.txt
+# Folder for the videos, relative to the current folder unless absolute
+OUT_DIR=.

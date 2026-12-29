@@ -1,0 +1,145 @@
+#!/usr/bin/env bash
+# Install scripts from this repo into ~/.local/bin and ask for their settings.
+# Usage: ./install [--reconfigure] [name ...]   (no name: pick from a menu)
+set -euo pipefail
+
+REPO=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)
+BIN="$HOME/.local/bin"
+CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}"
+RECONFIGURE=0
+
+die() { echo "$*" >&2; exit 1; }
+
+ask() { # prompt -> REPLY
+    read -r -p "$1" || die "No input, stopped."
+}
+
+confirm() {
+    ask "$1 [y/N] "
+    [[ $REPLY == [yY]* ]]
+}
+
+description() { # the first comment after the shebang
+    sed -n '2,${s/^# *//p;q}' "$REPO/scripts/$1/$1"
+}
+
+installed() { [[ $BIN/$1 -ef $REPO/scripts/$1/$1 ]]; }
+
+current() { # config file, setting -> its value, fails when unset
+    [[ -f $1 ]] || return 1
+    (
+        unset "$2"
+        # shellcheck disable=SC1090
+        source "$1"
+        [[ -v $2 ]] && printf '%s' "${!2}"
+    )
+}
+
+configure() {
+    local name=$1 example="$REPO/scripts/$1/config.example" file="$CONFIG/$1/config"
+    local line key default value comment='' tmp
+    [[ -f $example ]] || return 0
+
+    mkdir -p "$CONFIG/$name"
+    tmp=$(mktemp "$file.XXXXXX") # mktemp creates it with mode 600
+    # shellcheck disable=SC2064
+    trap "rm -f $(printf %q "$tmp")" EXIT
+
+    while IFS= read -r line <&3 || [[ -n $line ]]; do
+        if [[ $line == '#'* ]]; then
+            comment+="${line#\#}"
+            continue
+        fi
+        [[ $line == *=* ]] || { comment=''; continue; }
+
+        key=${line%%=*}
+        default=${line#*=}
+        if value=$(current "$file" "$key") && ((!RECONFIGURE)); then
+            :
+        else
+            default=${value:-$default}
+            echo " $comment"
+            while :; do
+                ask "  $key${default:+ [$default]}: "
+                value=${REPLY:-$default}
+                [[ -n $value ]] && break
+                echo "  $key needs a value."
+            done
+            # shellcheck disable=SC2088
+            [[ $value == '~' || $value == '~/'* ]] && value=$HOME${value:1}
+        fi
+        printf '%s=%q\n' "$key" "$value" >> "$tmp"
+        comment=''
+    done 3< "$example"
+
+    mv "$tmp" "$file"
+    trap - EXIT
+}
+
+place() { # file with @BIN@ placeholders, target
+    local content
+    content=$(sed "s|@BIN@|$BIN|g" "$1")
+    if [[ -e $2 ]]; then
+        [[ $content == "$(cat "$2")" ]] && return 0
+        confirm "  $2 differs. Replace it?" || return 0
+    fi
+    mkdir -p "$(dirname "$2")"
+    printf '%s\n' "$content" > "$2"
+}
+
+install_script() {
+    local name=$1 dir="$REPO/scripts/$1" entry
+    echo "== $name"
+
+    if ! installed "$name" && [[ -e $BIN/$name || -L $BIN/$name ]]; then
+        confirm "  $BIN/$name is not from this repo. Replace it?" || { echo "  skipped"; return 0; }
+    fi
+
+    configure "$name"
+    for entry in "$dir"/autostart/*.desktop; do
+        [[ -f $entry ]] && place "$entry" "$CONFIG/autostart/$(basename "$entry")"
+    done
+    mkdir -p "$BIN"
+    ln -sfn "$dir/$name" "$BIN/$name"
+    echo "  installed"
+}
+
+pick() { # -> NAMES
+    local all=() i mark answer
+    for i in "$REPO"/scripts/*/; do all+=("$(basename "$i")"); done
+
+    for i in "${!all[@]}"; do
+        mark=' '
+        installed "${all[i]}" && mark='*'
+        printf '%s %2d) %-28s %s\n' "$mark" $((i + 1)) "${all[i]}" "$(description "${all[i]}")"
+    done
+    echo "* installed"
+    ask "Install which? Numbers such as 1 3, or all: "
+    if [[ $REPLY == all ]]; then
+        NAMES=("${all[@]}")
+        return
+    fi
+    for answer in ${REPLY//,/ }; do
+        [[ $answer =~ ^[1-9][0-9]{0,3}$ ]] && ((answer <= ${#all[@]})) || die "Not on the list: $answer"
+        NAMES+=("${all[answer - 1]}")
+    done
+}
+
+NAMES=()
+for arg in "$@"; do
+    case $arg in
+        --reconfigure) RECONFIGURE=1 ;;
+        -h | --help) sed -n '2,3s/^# //p' "$0"; exit 0 ;;
+        -*) die "Unknown option: $arg" ;;
+        *) NAMES+=("$arg") ;;
+    esac
+done
+
+((${#NAMES[@]})) || pick
+((${#NAMES[@]})) || die "Nothing picked."
+for name in "${NAMES[@]}"; do
+    [[ $name != */* && -f $REPO/scripts/$name/$name ]] || die "No such script: $name"
+done
+for name in "${NAMES[@]}"; do install_script "$name"; done
+
+[[ :$PATH: == *":$BIN:"* ]] || echo "Add $BIN to your PATH, for example: fish_add_path $BIN"

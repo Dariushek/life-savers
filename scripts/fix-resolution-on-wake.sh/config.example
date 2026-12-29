@@ -1,0 +1,4 @@
+# Monitor output, as listed by kscreen-doctor -o, such as HDMI-A-1
+MONITOR=
+# Its mode, such as 1920x1080@60
+MONITOR_MODE=

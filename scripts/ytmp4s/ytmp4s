@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# Download videos from a file of links as mp4 and keep only the failed links in it.
+# Usage: ytmp4s [links_file] [output_dir] [--descriptions]
+set -uo pipefail
+
+CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/ytmp4s/config"
+# shellcheck disable=SC1090
+[[ -f $CONFIG ]] && source "$CONFIG"
+hint="not set, run ./install ytmp4s in life-savers"
+
+for cmd in yt-dlp ffmpeg; do
+    command -v "$cmd" >/dev/null || { echo "missing: $cmd" >&2; exit 1; }
+done
+
+WRITE_DESC=false
+ARGS=()
+for arg in "$@"; do
+    case "$arg" in
+        --descriptions) WRITE_DESC=true ;;
+        *) ARGS+=("$arg") ;;
+    esac
+done
+set -- "${ARGS[@]}"
+
+DEFAULT_LINKS_FILE="${LINKS_FILE:?$hint}"
+DEFAULT_OUT_DIR="${OUT_DIR:?$hint}"
+LINKS_FILE="${1:-$DEFAULT_LINKS_FILE}"
+OUT_DIR="$(realpath -m "${2:-$DEFAULT_OUT_DIR}")"
+
+if [ ! -f "$LINKS_FILE" ]; then
+    echo "File not found: $LINKS_FILE"
+    echo "Usage: $(basename "$0") [links_file] [output_dir] [--descriptions]"
+    echo "  links_file       default: $DEFAULT_LINKS_FILE"
+    echo "  output_dir       default: $DEFAULT_OUT_DIR"
+    echo "  --descriptions   also download video descriptions (off by default)"
+    exit 1
+fi
+
+mkdir -p "$OUT_DIR"
+
+FAILED_URLS=()
+
+TOTAL=0
+OK=0
+FAIL=0
+
+while IFS= read -r url || [ -n "$url" ]; do
+    url="$(echo "$url" | xargs)"
+    [ -z "$url" ] && continue
+
+    TOTAL=$((TOTAL + 1))
+    echo "[$TOTAL] Downloading: $url"
+
+    DESC_OPT=()
+    if [ "$WRITE_DESC" = true ]; then
+        DESC_OPT=(--write-description)
+        before_desc="$(find "$OUT_DIR" -maxdepth 1 -name "*.description" 2>/dev/null | sort)"
+    fi
+
+    if yt-dlp -f "bv*+ba/b" --merge-output-format mp4 --no-playlist \
+        "${DESC_OPT[@]}" \
+        --trim-filenames 180 -o "$OUT_DIR/%(title).150B.%(ext)s" "$url"; then
+        OK=$((OK + 1))
+        echo "  -> OK"
+
+        if [ "$WRITE_DESC" = true ]; then
+            after_desc="$(find "$OUT_DIR" -maxdepth 1 -name "*.description" 2>/dev/null | sort)"
+            new_desc="$(comm -13 <(echo "$before_desc") <(echo "$after_desc"))"
+            while IFS= read -r desc_file; do
+                [ -z "$desc_file" ] && continue
+                mv "$desc_file" "${desc_file%.description}.txt"
+            done <<< "$new_desc"
+        fi
+    else
+        FAILED_URLS+=("$url")
+        FAIL=$((FAIL + 1))
+        echo "  -> FAILED"
+    fi
+done < <(grep -vE '^[[:space:]]*#' "$LINKS_FILE" | grep -oE 'https?://[^[:space:]<>"]+')
+
+echo
+echo "Done. Total: $TOTAL, Succeeded: $OK, Failed: $FAIL"
+
+# Rewrite the links file: drop successful links, keep only the failed ones
+if [ "$FAIL" -gt 0 ]; then
+    {
+        echo "Failed:"
+        printf '%s\n' "${FAILED_URLS[@]}"
+    } > "$LINKS_FILE"
+else
+    : > "$LINKS_FILE"
+fi
+echo "Updated $LINKS_FILE (remaining failed links: $FAIL)"
