@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Download videos as mp4.
+# Usage: ytmp4 <url ...> [yt-dlp options]
+set -euo pipefail
+
+CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/ytmp4/config"
+# shellcheck disable=SC1090
+[[ -f $CONFIG ]] && source "$CONFIG"
+hint="not set, run ./install ytmp4 in life-savers"
+
+for cmd in yt-dlp ffmpeg; do
+    command -v "$cmd" >/dev/null || { echo "missing: $cmd" >&2; exit 1; }
+done
+(($#)) || { echo "Usage: ytmp4 <url ...> [yt-dlp options]" >&2; exit 1; }
+
+yt-dlp -P "${OUT_DIR:?$hint}" -o "%(title).80B [%(id)s].%(ext)s" \
+    -f "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best" \
+    --merge-output-format mp4 \
+    "$@"

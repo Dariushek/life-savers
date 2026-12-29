@@ -1,0 +1,4 @@
+# Folder for the audio files
+OUT_DIR=~/Downloads
+# Browser to take cookies from, such as firefox, brave or chrome
+COOKIES_BROWSER=
