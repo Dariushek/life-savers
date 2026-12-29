@@ -1,0 +1,14 @@
+{
+  "source": "Dariushek/awesome-vibe-slopping",
+  "commit": "60652d1",
+  "bundles": [
+    "coding"
+  ],
+  "targets": [
+    "agents",
+    "claude",
+    "codex",
+    "devin"
+  ],
+  "files": {}
+}
