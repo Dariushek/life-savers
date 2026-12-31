@@ -28,13 +28,18 @@ trap 'rm -rf "$TMP"' EXIT
 
 # Subliminal hides why a provider failed unless run with --debug.
 report_errors() {
-    local log=$1 failed
-    if grep -qE '^(subliminal\.exceptions\.)?AuthenticationError|^[A-Za-z_.]*Unauthorized' "$log"; then
-        if [[ -z ${SUBLIMINAL_PROVIDER_OPENSUBTITLESCOM_USERNAME:-} || -z ${SUBLIMINAL_PROVIDER_OPENSUBTITLESCOM_PASSWORD:-} ]]; then
-            echo "opensubtitles.com has subtitles but needs a login, set SUBLIMINAL_PROVIDER_OPENSUBTITLESCOM_USERNAME and SUBLIMINAL_PROVIDER_OPENSUBTITLESCOM_PASSWORD" >&2
-        else
-            echo "login failed, check the opensubtitles.com username and password" >&2
-        fi
+    local log=$1 failed reason
+    if grep -q 'Cannot log in, a username and password must be provided' "$log"; then
+        echo "opensubtitles.com has subtitles but needs a login, set SUBLIMINAL_PROVIDER_OPENSUBTITLESCOM_USERNAME and SUBLIMINAL_PROVIDER_OPENSUBTITLESCOM_PASSWORD" >&2
+    fi
+    # The first error after a login attempt. Later ones are often only rate limits.
+    reason=$(awk '/opensubtitlescom:Logged in/ { try = 0 }
+        try && /^[A-Za-z_.]+(Error|Unauthorized|NoSession|Unavailable|Exceeded|UserAgent|Reached|Timeout)(:|$)/ { sub(/^[A-Za-z_.]*\./, ""); print; exit }
+        /opensubtitlescom:Logging in/ { try = 1 }' "$log")
+    if [[ -n $reason ]]; then
+        echo "opensubtitles.com login failed: $reason" >&2
+        [[ ${SUBLIMINAL_PROVIDER_OPENSUBTITLESCOM_USERNAME:-} != *@* ]] ||
+            echo "the username is an email, use the account name instead" >&2
     fi
     grep -oE "Failed to resolve '[^']+'|download quota exceeded.*" "$log" | sort -u >&2
     failed=$(sed -nE 's/^These providers had an error and found no subtitles: (.*)\.$/\1/p' "$log")
