@@ -26,6 +26,21 @@ fi
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 
+# Subliminal hides why a provider failed unless run with --debug.
+report_errors() {
+    local log=$1 failed
+    if grep -qE '^(subliminal\.exceptions\.)?AuthenticationError|^[A-Za-z_.]*Unauthorized' "$log"; then
+        if [[ -z ${SUBLIMINAL_PROVIDER_OPENSUBTITLESCOM_USERNAME:-} || -z ${SUBLIMINAL_PROVIDER_OPENSUBTITLESCOM_PASSWORD:-} ]]; then
+            echo "opensubtitles.com has subtitles but needs a login, set SUBLIMINAL_PROVIDER_OPENSUBTITLESCOM_USERNAME and SUBLIMINAL_PROVIDER_OPENSUBTITLESCOM_PASSWORD" >&2
+        else
+            echo "login failed, check the opensubtitles.com username and password" >&2
+        fi
+    fi
+    grep -oE "Failed to resolve '[^']+'|download quota exceeded.*" "$log" | sort -u >&2
+    failed=$(sed -nE 's/^These providers had an error and found no subtitles: (.*)\.$/\1/p' "$log")
+    [[ -z $failed ]] || echo "failed providers: $failed" >&2
+}
+
 process() {
     local video=$1 out="${1%.*}.srt" work sub ref idx off=0
     echo "== $(basename "$video")"
@@ -48,7 +63,9 @@ process() {
 
     work=$(mktemp -d -p "$TMP")
     # Without a title or hash match the score never exceeds 50%.
-    "$VENV/bin/subliminal" download -f -m 51 -l pl -d "$work" "$video" 2>&1 | tail -n 2
+    "$VENV/bin/subliminal" --debug download -f -m 51 -l pl -d "$work" "$video" >"$work/subliminal.log" 2>&1
+    grep -E '^[0-9]+ subtitles? downloaded' "$work/subliminal.log"
+    report_errors "$work/subliminal.log"
     sub=$(find "$work" -type f \( -name '*.srt' -o -name '*.sub' -o -name '*.mpl' -o -name '*.txt' -o -name '*.ass' -o -name '*.ssa' -o -name '*.vtt' \) -print -quit)
     if [[ -z $sub ]]; then
         echo "no Polish subtitles found" >&2
