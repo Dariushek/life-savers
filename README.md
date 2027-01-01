@@ -23,5 +23,5 @@ Links the scripts into `~/.local/bin` and asks for the settings of this machine,
 | `plsubs` | Downloads Polish subtitles and syncs them to the video | `plsubs [-f] [file-or-dir ...]` | `ffmpeg`, `python` |
 | `watch-screenlock.sh` | Runs `fix-resolution-on-wake.sh` after each screen unlock, starts at login | `watch-screenlock.sh` | `fix-resolution-on-wake.sh`, `dbus-monitor` |
 | `ytmp3` | Downloads the audio of videos as mp3 | `ytmp3 <url ...> [yt-dlp options]` | `yt-dlp`, `ffmpeg`, a browser |
-| `ytmp4` | Downloads videos as mp4 | `ytmp4 <url ...> [yt-dlp options]` | `yt-dlp`, `ffmpeg` |
-| `ytmp4s` | Downloads videos from a file of links as mp4, keeps only the failed links in it | `ytmp4s [links_file] [output_dir] [--descriptions]` | `yt-dlp`, `ffmpeg` |
+| `ytmp4` | Downloads videos as mp4 | `ytmp4 <url ...> [yt-dlp options]` | `yt-dlp`, `ffmpeg`, a browser |
+| `ytmp4s` | Downloads videos from a file of links as mp4, keeps only the failed links in it | `ytmp4s [links_file] [output_dir] [--descriptions]` | `yt-dlp`, `ffmpeg`, a browser |

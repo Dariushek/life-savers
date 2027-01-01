@@ -2,3 +2,5 @@
 LINKS_FILE=links.txt
 # Folder for the videos, relative to the current folder unless absolute
 OUT_DIR=.
+# Browser to take cookies from, such as firefox, brave or chrome
+COOKIES_BROWSER=
